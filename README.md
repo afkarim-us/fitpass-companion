@@ -4,6 +4,10 @@ I built this unofficial iOS app to improve my own experience using Fitpass Mexic
 
 I wanted to avoid dark patterns in those everyday decisions. You can explore studios before signing in. The map asks for location access when you tap “Mi ubicación.” Booking and cancelling both ask for confirmation, and you can see the cancellation deadline before you commit when Fitpass supplies one.
 
+## Class browser
+
+<img src="docs/class-browser.jpg" alt="Fitpass Companion class browser in Mexico City showing search, filters, and available spots" width="340">
+
 ## Try it
 
 1. Open `FPCompanion.xcodeproj` in Xcode on a Mac.
