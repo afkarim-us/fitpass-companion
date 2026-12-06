@@ -20,7 +20,7 @@ targets:
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         TARGETED_DEVICE_FAMILY: '1'
-        MARKETING_VERSION: '0.5.2'
+        MARKETING_VERSION: '0.5.3'
         INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: 'Usamos tu ubicación mientras ves el mapa para mostrar dónde estás y comparar tu posición con los studios cercanos.'
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO

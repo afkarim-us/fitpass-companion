@@ -23,15 +23,25 @@ final class StudioAnnotation: NSObject, MKAnnotation {
     let id: String
     let title: String?
     let coordinate: CLLocationCoordinate2D
-    init(id: String, title: String, coordinate: CLLocationCoordinate2D) {
-        self.id = id; self.title = title; self.coordinate = coordinate
+    let unclustered: Bool
+    init(id: String, title: String, coordinate: CLLocationCoordinate2D, unclustered: Bool = false) {
+        self.id = id; self.title = title; self.coordinate = coordinate; self.unclustered = unclustered
     }
 }
 
 final class StudioBubble: MKAnnotationView {
     private let label = UILabel()
     override var annotation: MKAnnotation? { didSet { configure() } }
-    override var isSelected: Bool { didSet { layer.borderColor = (isSelected ? UIColor.systemBlue : UIColor.white).cgColor } }
+    var highlightsStudio = false { didSet { updateAppearance() } }
+    override var isSelected: Bool { didSet { updateAppearance() } }
+    private func updateAppearance() {
+        let highlighted = highlightsStudio || isSelected
+        backgroundColor = highlighted ? UIColor(Brand.ink) : UIColor(Brand.blue)
+        layer.borderColor = (highlighted ? UIColor.systemYellow : UIColor.white).cgColor
+        layer.borderWidth = highlighted ? 4 : 3
+        zPriority = highlighted ? .max : .defaultUnselected
+        accessibilityTraits = highlighted ? [.button, .selected] : .button
+    }
     override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
         super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
         addSubview(label); configure()
@@ -49,12 +59,13 @@ final class StudioBubble: MKAnnotationView {
         backgroundColor = UIColor(Brand.blue)
         layer.cornerRadius = size / 2; layer.borderWidth = 3; layer.borderColor = UIColor.white.cgColor
         layer.shadowColor = UIColor.black.cgColor; layer.shadowOpacity = 0.12; layer.shadowRadius = 4; layer.shadowOffset = CGSize(width: 0, height: 2)
-        collisionMode = .circle; clusteringIdentifier = cluster == nil ? "studios" : nil
-        displayPriority = cluster == nil ? .defaultLow : .defaultHigh
+        let unclustered = (annotation as? StudioAnnotation)?.unclustered == true
+        collisionMode = .circle; clusteringIdentifier = cluster == nil && !unclustered ? "studios" : nil
+        displayPriority = unclustered ? .required : .defaultHigh
         canShowCallout = false
         isAccessibilityElement = true
-        accessibilityLabel = cluster == nil ? annotation?.title ?? "Studio" : "\(count) studios. Toca para acercar."
-        accessibilityTraits = .button
+        accessibilityLabel = cluster == nil ? annotation?.title ?? "Studio" : "\(count) studios. Toca para ver el grupo."
+        updateAppearance()
     }
     override func accessibilityActivate() -> Bool {
         var ancestor = superview
@@ -79,7 +90,8 @@ struct ClusteredStudioMap: UIViewRepresentable {
     var locationRevision = 0
     var selectedStudio: JSON?
     var onSelect: (String) -> Void
-    var onSameLocation: ([String]) -> Void
+    var expandedStudioIDs: Set<String> = []
+    var onCluster: ([String]) -> Void
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> MKMapView {
         let map = AccessibleStudioMap()
@@ -93,63 +105,99 @@ struct ClusteredStudioMap: UIViewRepresentable {
         return map
     }
     func updateUIView(_ map: MKMapView, context: Context) {
-        let coordinator = context.coordinator; coordinator.parent = self
-        map.showsUserLocation = showsUserLocation
-        let ids = Set(studios.map(\.id))
-        if ids != coordinator.ids {
-            let current = map.annotations.compactMap { $0 as? StudioAnnotation }
-            map.removeAnnotations(current.filter { !ids.contains($0.id) })
-            let existing = Set(current.map(\.id))
-            map.addAnnotations(studios.compactMap { gym -> StudioAnnotation? in
-                guard !existing.contains(gym.id), let coordinate = studioCoordinate(gym) else { return nil }
-                return StudioAnnotation(id: gym.id, title: gym.name, coordinate: coordinate)
-            })
-            coordinator.ids = ids
-        }
-        if coordinator.cameraKey != cameraKey {
-            coordinator.cameraKey = cameraKey
-            let annotations = map.annotations.compactMap { $0 as? StudioAnnotation }
-            if fitResults && !annotations.isEmpty {
-                coordinator.fit(annotations, in: map)
-            } else {
-                map.setRegion(.init(center: center, span: .init(latitudeDelta: 0.10, longitudeDelta: 0.10)), animated: false)
-            }
-        }
-        let selectedID = selectedStudio?.id ?? ""
-        if coordinator.locationRevision != locationRevision || coordinator.selectedID != selectedID {
-            let requestedLocation = coordinator.locationRevision != locationRevision
-            coordinator.locationRevision = locationRevision; coordinator.selectedID = selectedID
-            if showsUserLocation, let userCoordinate {
-                if let selectedStudio, let studio = studioCoordinate(selectedStudio) {
-                    coordinator.fitCoordinates([userCoordinate, studio], in: map)
-                } else if requestedLocation {
-                    map.setRegion(.init(center: userCoordinate, span: .init(latitudeDelta: 0.018, longitudeDelta: 0.018)), animated: true)
-                }
-            }
-        }
+        context.coordinator.update(map, parent: self)
     }
     final class Coordinator: NSObject, MKMapViewDelegate {
         var parent: ClusteredStudioMap
-        var ids: Set<String> = []
-        var cameraKey = ""
-        var locationRevision = 0
-        var selectedID = ""
-        init(_ parent: ClusteredStudioMap) { self.parent = parent }
+        var cameraKey: String?
+        var locationRevision: Int
+        var pendingFit = false
+        var unclusteredIDs: Set<String> = []
+        init(_ parent: ClusteredStudioMap) {
+            self.parent = parent
+            locationRevision = parent.locationRevision
+        }
+        func update(_ map: MKMapView, parent: ClusteredStudioMap) {
+            self.parent = parent
+            map.showsUserLocation = parent.showsUserLocation
+            let nextUnclustered = parent.expandedStudioIDs.union(parent.selectedStudio.map { [$0.id] } ?? [])
+            // IDs alone do not detect corrected coordinates or refreshed studio names.
+            let desired = Dictionary(parent.studios.compactMap { gym -> (String, StudioAnnotation)? in
+                guard !gym.id.isEmpty, let coordinate = studioCoordinate(gym) else { return nil }
+                return (gym.id, StudioAnnotation(id: gym.id, title: gym.name, coordinate: coordinate, unclustered: nextUnclustered.contains(gym.id)))
+            }, uniquingKeysWith: { first, _ in first })
+            let reclusterIDs = unclusteredIDs.symmetricDifference(nextUnclustered)
+            unclusteredIDs = nextUnclustered
+            let current = map.annotations.compactMap { $0 as? StudioAnnotation }
+            let retained = current.filter { old in
+                guard !reclusterIDs.contains(old.id), let new = desired[old.id] else { return false }
+                return old.title == new.title && old.coordinate.latitude == new.coordinate.latitude &&
+                    old.coordinate.longitude == new.coordinate.longitude
+            }
+            let retainedIDs = Set(retained.map(\.id))
+            map.removeAnnotations(current.filter { !retainedIDs.contains($0.id) })
+            map.addAnnotations(desired.values.filter { !retainedIDs.contains($0.id) })
+            let annotations = map.annotations.compactMap { $0 as? StudioAnnotation }
+            for annotation in map.annotations {
+                if let view = map.view(for: annotation) as? StudioBubble { updateHighlight(view) }
+            }
+            // Selection and background GPS/data updates never move the camera.
+            // Only a changed search/explicit recenter or Mi ubicación may do that.
+            if cameraKey != parent.cameraKey {
+                cameraKey = parent.cameraKey
+                pendingFit = parent.fitResults
+                if !parent.fitResults {
+                    map.setRegion(.init(center: parent.center, span: .init(latitudeDelta: 0.10, longitudeDelta: 0.10)), animated: false)
+                }
+            }
+            if pendingFit && !annotations.isEmpty {
+                pendingFit = false
+                fit(annotations, in: map)
+            }
+            if locationRevision != parent.locationRevision {
+                locationRevision = parent.locationRevision
+                pendingFit = false
+                if parent.showsUserLocation, let coordinate = parent.userCoordinate {
+                    map.setRegion(.init(center: coordinate, span: .init(latitudeDelta: 0.018, longitudeDelta: 0.018)), animated: true)
+                }
+            }
+        }
+        func configure(_ view: StudioBubble) {
+            if let studio = view.annotation as? StudioAnnotation {
+                let selected = studio.id == parent.selectedStudio?.id
+                // Expanded groups stay individually tappable, even at one address.
+                let expanded = selected || parent.expandedStudioIDs.contains(studio.id)
+                view.clusteringIdentifier = expanded ? nil : "studios"
+                view.displayPriority = expanded ? .required : .defaultHigh
+            }
+            updateHighlight(view)
+        }
+        func updateHighlight(_ view: StudioBubble) {
+            if let studio = view.annotation as? StudioAnnotation {
+                view.highlightsStudio = studio.id == parent.selectedStudio?.id
+            } else if let cluster = view.annotation as? MKClusterAnnotation {
+                view.highlightsStudio = cluster.memberAnnotations.contains { ($0 as? StudioAnnotation)?.id == parent.selectedStudio?.id }
+            }
+        }
         func mapView(_ map: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
             guard annotation is StudioAnnotation || annotation is MKClusterAnnotation else { return nil }
-            return map.dequeueReusableAnnotationView(withIdentifier: annotation is MKClusterAnnotation ? "cluster" : "studio", for: annotation)
+            let view = map.dequeueReusableAnnotationView(withIdentifier: annotation is MKClusterAnnotation ? "cluster" : "studio", for: annotation)
+            if let bubble = view as? StudioBubble { configure(bubble) }
+            return view
         }
+        // Configure clustering only in viewFor, before MapKit attaches the view.
+        // Changing displayPriority in didAdd re-enters MapKit cluster layout on iOS 18.
         func mapView(_ map: MKMapView, didSelect view: MKAnnotationView) {
+            // Deselect MapKit's transient selection; SwiftUI owns the persistent highlight.
+            // Do not fit a cluster or include the user's location when choosing a studio.
             if let cluster = view.annotation as? MKClusterAnnotation {
                 let members = cluster.memberAnnotations.compactMap { $0 as? StudioAnnotation }
-                let coordinates = members.map { MKMapPoint($0.coordinate) }
-                if let first = coordinates.first, coordinates.allSatisfy({ $0.distance(to: first) < 15 }) {
-                    parent.onSameLocation(members.map(\.id))
-                } else { fit(members, in: map) }
+                    .sorted { ($0.title ?? "", $0.id) < ($1.title ?? "", $1.id) }
                 map.deselectAnnotation(cluster, animated: false)
+                parent.onCluster(members.map(\.id))
             } else if let studio = view.annotation as? StudioAnnotation {
-                parent.onSelect(studio.id)
                 map.deselectAnnotation(studio, animated: false)
+                parent.onSelect(studio.id)
             }
         }
         func fit(_ annotations: [StudioAnnotation], in map: MKMapView) {

@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		05D679C0C507D558122D97A4 /* LocationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FA75BFEE3F1C965B515AC3E /* LocationService.swift */; };
+		118F6972DCB46C4E8956F18E /* MapTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04735BC54C5562DE0558B967 /* MapTests.swift */; };
 		164CF675B37B8D6011786AD3 /* API.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4957659BEE4FE4ED73515F7 /* API.swift */; };
 		1B25E69BFAE9D5DEE3C572F7 /* ClusteredMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = E160805826F7ABE951193AF1 /* ClusteredMap.swift */; };
 		22CCDE131C626CB1BF5649DA /* Design.swift in Sources */ = {isa = PBXBuildFile; fileRef = C82EB60004DD70C9A764ABBE /* Design.swift */; };
@@ -38,6 +39,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		04735BC54C5562DE0558B967 /* MapTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapTests.swift; sourceTree = "<group>"; };
 		179DB745926115B38C5F79F1 /* FPCompanion.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = FPCompanion.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		45B6AD6B56D6531EEC0A4DFD /* ClassAvailability.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClassAvailability.swift; sourceTree = "<group>"; };
 		4C4D7D1E98F68ADB8ADD8B36 /* Reviews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Reviews.swift; sourceTree = "<group>"; };
@@ -74,6 +76,7 @@
 			isa = PBXGroup;
 			children = (
 				C7ABDC873CA590447780DFDE /* LocationTests.swift */,
+				04735BC54C5562DE0558B967 /* MapTests.swift */,
 				D8E44CF2A877913461EB1290 /* ModelTests.swift */,
 				A5F598CA283BD3006649BBED /* ReviewTests.swift */,
 				BDEAF229204670B6A89165C1 /* SessionTests.swift */,
@@ -224,6 +227,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				62341D1DA4ADB5CF23C90042 /* LocationTests.swift in Sources */,
+				118F6972DCB46C4E8956F18E /* MapTests.swift in Sources */,
 				67160DDABCFDDE53E14EB6AF /* ModelTests.swift in Sources */,
 				D70C7FACCE7C5705FB348E9D /* ReviewTests.swift in Sources */,
 				32223CA6CA8E3950C0B3D7E7 /* SessionTests.swift in Sources */,
@@ -315,7 +319,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.5.2;
+				MARKETING_VERSION = 0.5.3;
 				PRODUCT_BUNDLE_IDENTIFIER = org.example.fpcompanion;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = 1;
@@ -373,7 +377,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.5.2;
+				MARKETING_VERSION = 0.5.3;
 				PRODUCT_BUNDLE_IDENTIFIER = org.example.fpcompanion;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = 1;

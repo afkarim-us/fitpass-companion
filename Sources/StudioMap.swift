@@ -38,7 +38,7 @@ struct StudioMapView: View {
     @State private var filters = StudioFilters()
     @State private var loading = false
     @State private var error: String?
-    @State private var sameLocation: Set<String> = []
+    @State private var clusterIDs: [String] = []
     @State private var centerRevision = 0
     var cityStudios: [JSON] {
         store.gyms.filter {
@@ -48,7 +48,7 @@ struct StudioMapView: View {
     }
     var studios: [JSON] { cityStudios.filter { filters.matches($0, search: search) } }
     var mapped: [JSON] { studios.filter { studioCoordinate($0) != nil } }
-    var listed: [JSON] { sameLocation.isEmpty ? studios : studios.filter { sameLocation.contains($0.id) } }
+    var clusterStudios: [JSON] { clusterIDs.compactMap { id in mapped.first { $0.id == id } } }
     var selected: JSON? { studios.first { $0.id == selection } }
     var categories: [JSON] {
         var seen: Set<String> = []
@@ -66,22 +66,25 @@ struct StudioMapView: View {
                 }
                 if showList {
                     List {
-                        if !sameLocation.isEmpty { Button("Mostrar todos los resultados") { sameLocation = [] } }
-                        ForEach(listed, id: \.id) { gym in
+                        ForEach(studios, id: \.id) { gym in
                             NavigationLink { StudioDetail(gym: gym) } label: { studioLabel(gym) }
                         }
                     }.scrollContentBackground(.hidden)
                 } else {
                     ClusteredStudioMap(studios: mapped,
                         center: studioCoordinate(store.selectedCity) ?? .init(latitude: 19.425305, longitude: -99.194775),
-                        cameraKey: filterKey + "|\(centerRevision)|\(mapped.count)",
-                        fitResults: !search.isEmpty || filters.count > 0,
+                        cameraKey: filterKey + "|\(centerRevision)",
+                        fitResults: centerRevision > 0 || !search.isEmpty || filters.count > 0,
                         showsUserLocation: location.authorized && visible && scenePhase == .active && store.tab == 3,
                         userCoordinate: location.location?.coordinate,
                         locationRevision: location.focusRevision,
                         selectedStudio: selected,
-                        onSelect: { selection = $0 },
-                        onSameLocation: { sameLocation = Set($0); showList = true })
+                        onSelect: { id in
+                            if !clusterIDs.contains(id) { clusterIDs = [] }
+                            selection = id
+                        },
+                        expandedStudioIDs: Set(clusterIDs),
+                        onCluster: { ids in clusterIDs = ids; selection = ids.first })
                         .overlay(alignment: .topTrailing) {
                             VStack(spacing: 10) {
                                 Button { location.centerOnMe() } label: {
@@ -94,7 +97,7 @@ struct StudioMapView: View {
                                     .accessibilityLabel("Centrar resultados")
                             }.padding(14)
                         }
-                        .safeAreaInset(edge: .bottom, spacing: 0) { mapFooter }
+                        .overlay(alignment: .bottom) { mapFooter }
                 }
                 if !loading && error == nil && studios.isEmpty {
                     VStack(spacing: 8) {
@@ -109,7 +112,11 @@ struct StudioMapView: View {
                 .onDisappear { visible = false; location.setActive(false) }
                 .onChange(of: scenePhase) { _, _ in updateLocationActivity() }
                 .onChange(of: store.tab) { _, _ in updateLocationActivity() }
-                .onChange(of: filterKey) { _, _ in selection = nil; sameLocation = [] }
+                .onChange(of: filterKey) { _, _ in selection = nil; clusterIDs = []; centerRevision = 0 }
+                .onChange(of: mapped.map(\.id)) { _, ids in
+                    clusterIDs.removeAll { !ids.contains($0) }
+                    if let id = selection, !ids.contains(id) { selection = clusterIDs.first }
+                }
                 .onChange(of: store.city) { _, _ in filters = StudioFilters() }
                 .onChange(of: store.product) { _, _ in filters.category = "" }
                 .sheet(isPresented: $showFilters) { filterSheet }
@@ -125,7 +132,7 @@ struct StudioMapView: View {
                     } label: { Label(store.selectedCity.name.isEmpty ? "CDMX" : store.selectedCity.name, systemImage: "location").font(.subheadline) }
                 }
                 Spacer()
-                Button { showList.toggle(); sameLocation = [] } label: { Label(showList ? "Mapa" : "Lista", systemImage: showList ? "map" : "list.bullet").font(.subheadline.bold()).padding(12).background(.white, in: Capsule()) }
+                Button { showList.toggle(); clusterIDs = []; selection = nil } label: { Label(showList ? "Mapa" : "Lista", systemImage: showList ? "map" : "list.bullet").font(.subheadline.bold()).padding(12).background(.white, in: Capsule()) }
             }
             HStack(spacing: 10) {
                 HStack {
@@ -158,32 +165,69 @@ struct StudioMapView: View {
         }.padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 14)
     }
     @ViewBuilder private var mapFooter: some View {
-        if let gym = selected {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .top) {
-                    studioLabel(gym); Spacer()
-                    Button { selection = nil } label: { Image(systemName: "xmark").frame(width: 32, height: 32) }.accessibilityLabel("Cerrar studio")
-                }
-                if let current = location.location, LocationService.isRecent(current), let coordinate = studioCoordinate(gym) {
-                    let meters = current.distance(from: CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude))
-                    Text("Aprox. \(meters < 1000 ? String(format: "%.0f m", (meters / 50).rounded() * 50) : String(format: "%.1f km", meters / 1000)) en línea recta\(location.approximate ? " · ubicación aproximada" : "")")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
+        if !clusterStudios.isEmpty {
+            VStack(spacing: 0) {
                 HStack {
-                    Button("Ver clases") { store.showClasses(at: gym) }.buttonStyle(.borderedProminent)
-                    NavigationLink("Detalles") { StudioDetail(gym: gym) }.buttonStyle(.bordered)
-                }.controlSize(.large)
-            }.padding(18).frame(maxWidth: .infinity, alignment: .leading).background(.white, in: RoundedRectangle(cornerRadius: 22)).shadow(color: .black.opacity(0.08), radius: 12).padding(16)
+                    Text("\(clusterStudios.count) studios en este grupo").font(.subheadline.bold())
+                    Spacer()
+                    Button { clusterIDs = []; selection = nil } label: {
+                        Image(systemName: "xmark").frame(width: 44, height: 44)
+                    }.accessibilityLabel("Cerrar grupo")
+                }.padding(.horizontal, 18)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 0) {
+                        ForEach(clusterStudios, id: \.id) { gym in
+                            studioCard(gym).containerRelativeFrame(.horizontal).id(gym.id)
+                        }
+                    }.scrollTargetLayout()
+                }
+                .scrollTargetBehavior(.paging)
+                .scrollPosition(id: $selection)
+                .frame(height: 184)
+                Text("Desliza para ver cada studio · \(clusterIndex) de \(clusterStudios.count)")
+                    .font(.caption).foregroundStyle(.secondary).padding(.bottom, 10)
+            }.background(.white, in: RoundedRectangle(cornerRadius: 22))
+                .shadow(color: .black.opacity(0.08), radius: 12).padding(12)
+        } else if let gym = selected {
+            studioCard(gym, canClose: true)
+                .background(.white, in: RoundedRectangle(cornerRadius: 22))
+                .shadow(color: .black.opacity(0.08), radius: 12).padding(12)
         } else if !loading && !mapped.isEmpty {
             HStack {
                 Image(systemName: "square.stack.3d.up").foregroundStyle(Brand.blue)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("\(mapped.count) \(mapped.count == 1 ? "studio" : "studios") en esta búsqueda").font(.subheadline.bold())
-                    Text("Toca un grupo para acercarte").font(.caption).foregroundStyle(.secondary)
+                    Text("Toca un grupo para ver sus studios").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
             }.padding(16).background(.white, in: RoundedRectangle(cornerRadius: 18)).shadow(color: .black.opacity(0.06), radius: 8).padding(16)
         }
+    }
+    private var clusterIndex: Int { (clusterStudios.firstIndex { $0.id == selection } ?? 0) + 1 }
+    private func studioCard(_ gym: JSON, canClose: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(gym.name).font(.headline).foregroundStyle(Brand.ink).lineLimit(2)
+                    Text(StudioPlace(gym: gym).address).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
+                Spacer(minLength: 4)
+                if canClose {
+                    Button { selection = nil } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }
+                        .accessibilityLabel("Cerrar studio")
+                }
+            }
+            if let current = location.location, LocationService.isRecent(current), let coordinate = studioCoordinate(gym) {
+                let meters = current.distance(from: CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude))
+                Text("Aprox. \(meters < 1000 ? String(format: "%.0f m", (meters / 50).rounded() * 50) : String(format: "%.1f km", meters / 1000)) en línea recta\(location.approximate ? " · ubicación aproximada" : "")")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            HStack {
+                Button("Ver clases") { store.showClasses(at: gym) }.buttonStyle(.borderedProminent)
+                NavigationLink("Detalles") { StudioDetail(gym: gym) }.buttonStyle(.bordered)
+                if gym["pro"].flag { Text("PRO").font(.caption.bold()).foregroundStyle(Brand.blue) }
+            }.controlSize(.regular)
+        }.padding(.horizontal, 18).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading)
     }
     private var filterSheet: some View {
         NavigationStack {
